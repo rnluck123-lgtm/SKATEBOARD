@@ -90,6 +90,7 @@ jobs:
             }
           }
           EOF
+          echo "org.gradle.jvmargs=-Xmx4g" > gradle.properties
           gradle assembleDebug
       - name: Publish APK
         env:
