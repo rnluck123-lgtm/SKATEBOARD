@@ -56,37 +56,74 @@ jobs:
           cat > app/src/main/java/com/game/skate/MainActivity.java <<'EOF'
           package com.game.skate;
           import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
           import android.os.Bundle;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.webkit.*;
+          import android.widget.Button;
+          import java.io.*;
+          import java.net.*;
+          // WebView tidak bisa diandalkan untuk WebGPU: gim dilayani dari server lokal lalu dibuka di Chrome
           public class MainActivity extends Activity {
+            static final int PORT = 8765;
+            static ServerSocket server;
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
-              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-              WebView web = new WebView(this);
-              WebSettings s = web.getSettings();
-              s.setJavaScriptEnabled(true);
-              s.setDomStorageEnabled(true);
-              s.setMediaPlaybackRequiresUserGesture(false);
-              web.setWebViewClient(new WebViewClient() {
-                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                  if (!"game.local".equals(r.getUrl().getHost())) return null;
-                  String p = r.getUrl().getPath();
-                  try {
-                    if (p.endsWith("/") || p.endsWith(".html"))
-                      return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
-                  } catch (java.io.IOException e) { }
-                  return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
-                }
-              });
-              setContentView(web);
-              web.loadUrl("https://game.local/index.html");
+              start();
+              Button play = new Button(this);
+              play.setText("MAINKAN");
+              play.setTextSize(28);
+              play.setOnClickListener(v -> open());
+              setContentView(play);
+              if (b == null) open();
             }
-            @Override public void onWindowFocusChanged(boolean f) {
-              super.onWindowFocusChanged(f);
-              if (f) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                  | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            synchronized void start() {
+              if (server != null) return;
+              try {
+                server = new ServerSocket(PORT, 50, InetAddress.getByName("127.0.0.1"));
+              } catch (IOException e) { return; }
+              final android.content.res.AssetManager assets = getApplicationContext().getAssets();
+              new Thread(() -> {
+                while (true) {
+                  try {
+                    Socket c = server.accept();
+                    new Thread(() -> serve(c, assets)).start();
+                  } catch (IOException e) { return; }
+                }
+              }).start();
+            }
+            static void serve(Socket c, android.content.res.AssetManager assets) {
+              try (Socket s = c) {
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
+                String first = in.readLine();
+                if (first == null) return;
+                String line;
+                while ((line = in.readLine()) != null && line.length() > 0) { }
+                String path = first.split(" ")[1].split("[?#]")[0];
+                OutputStream out = s.getOutputStream();
+                if (!path.equals("/") && !path.equals("/index.html")) {
+                  out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes());
+                  return;
+                }
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n".getBytes());
+                try (InputStream f = assets.open("index.html")) {
+                  byte[] buf = new byte[65536];
+                  int n;
+                  while ((n = f.read(buf)) > 0) out.write(buf, 0, n);
+                }
+              } catch (Exception e) { }
+            }
+            void open() {
+              Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:" + PORT + "/index.html"));
+              Bundle tab = new Bundle();
+              tab.putBinder("android.support.customtabs.extra.SESSION", null);
+              i.putExtras(tab);
+              i.setPackage("com.android.chrome");
+              try {
+                startActivity(i);
+              } catch (Exception e) {
+                i.setPackage(null);
+                startActivity(i);
+              }
             }
           }
           EOF
